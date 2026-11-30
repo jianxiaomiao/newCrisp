@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, reactive, ref } from 'vue';
 import { ChatDotRound, CircleCheck, Connection, DataAnalysis, Grid, Headset, Lock, Promotion, Setting, User } from '@element-plus/icons-vue';
 import BrandMark from './BrandMark.vue';
+import LandingShowcase from './LandingShowcase.vue';
 import { responseError } from './api';
 
 const publicOrigin = window.location.origin;
@@ -200,14 +201,21 @@ onUnmounted(() => {
       <div class="landing-container landing-nav-inner">
         <a href="/" class="landing-brand-link" aria-label="NewCrisp 首页"><BrandMark /></a>
         <nav class="landing-links" aria-label="主导航">
+          <a href="#showcase">实机演示</a>
           <a href="#features">核心能力</a>
           <a href="#steps">三步接入</a>
           <a href="#signup">免费开通</a>
           <a href="/platform.html">平台管理</a>
         </nav>
         <div class="landing-nav-actions">
-          <el-button tag="a" href="/staff.html" plain>登录工作台</el-button>
-          <el-button tag="a" href="#signup" type="primary">免费创建工作空间</el-button>
+          <el-button tag="a" href="/staff.html" plain>
+            <span class="landing-label-desktop">登录工作台</span>
+            <span class="landing-label-mobile">登录</span>
+          </el-button>
+          <el-button tag="a" href="#signup" type="primary">
+            <span class="landing-label-desktop">免费创建工作空间</span>
+            <span class="landing-label-mobile">免费开通</span>
+          </el-button>
         </div>
       </div>
     </header>
@@ -262,6 +270,8 @@ onUnmounted(() => {
           </div>
         </div>
       </section>
+
+      <LandingShowcase />
 
       <section id="features" class="landing-section">
         <div class="landing-container">
