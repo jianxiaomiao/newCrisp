@@ -9,6 +9,7 @@ import com.newcrisp.identity.ChatIdentity.SocketAccess;
 import com.newcrisp.identity.IdentityError;
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Set;
@@ -45,14 +46,17 @@ class ChatWebSocket extends TextWebSocketHandler {
     private final ChatService chat;
     private final ChatStore store;
     private final ChatPresence presence;
+    private final ChatClusterBus clusterBus;
     private final ObjectMapper json;
     private final Clock clock;
 
-    ChatWebSocket(ChatIdentity identity, ChatService chat, ChatStore store, ChatPresence presence, ObjectMapper json, Clock clock) {
+    ChatWebSocket(ChatIdentity identity, ChatService chat, ChatStore store, ChatPresence presence,
+                  ChatClusterBus clusterBus, ObjectMapper json, Clock clock) {
         this.identity = identity;
         this.chat = chat;
         this.store = store;
         this.presence = presence;
+        this.clusterBus = clusterBus;
         this.json = json;
         this.clock = clock;
     }
@@ -181,16 +185,29 @@ class ChatWebSocket extends TextWebSocketHandler {
 
     @Scheduled(fixedDelayString = "${newcrisp.chat.dispatch-ms:250}", initialDelayString = "${newcrisp.chat.outbox-start-delay-ms:250}")
     void dispatch() {
-        for (Outbox event : store.ready(LocalDateTime.now(clock))) {
-            try {
-                if (!peers.isEmpty()) publish(event);
-                store.delivered(event.id());
-            } catch (RuntimeException error) {
-                long wait = Math.min(60, 1L << Math.min(event.attempts(), 6));
-                store.retry(event.id(), LocalDateTime.now(clock).plusSeconds(wait));
-                log.warn("Chat notification will retry, event {}", event.id());
-            }
+        String lockKey = "newcrisp:chat:dispatch:lock";
+        if (!clusterBus.tryAcquireDispatchLock(lockKey, Duration.ofSeconds(3))) {
+            return;
         }
+        try {
+            for (Outbox event : store.ready(LocalDateTime.now(clock))) {
+                try {
+                    clusterBus.broadcastOutbox(event);
+                    store.delivered(event.id());
+                } catch (RuntimeException error) {
+                    long wait = Math.min(60, 1L << Math.min(event.attempts(), 6));
+                    store.retry(event.id(), LocalDateTime.now(clock).plusSeconds(wait));
+                    log.warn("Chat notification will retry, event {}", event.id());
+                }
+            }
+        } finally {
+            clusterBus.releaseDispatchLock(lockKey);
+        }
+    }
+
+    void deliverOutboxLocally(Outbox event) {
+        if (peers.isEmpty()) return;
+        publish(event);
     }
 
     private void publish(Outbox event) {
@@ -287,7 +304,11 @@ class ChatWebSocket extends TextWebSocketHandler {
     private void notifyPresenceChange(Peer peer) {
         var actor = peer.actor;
         if (actor == null || !actor.customer()) return;
-        for (Peer other : peersByTenant.getOrDefault(actor.tenantId(), Set.of())) {
+        clusterBus.broadcastPresence(actor.tenantId());
+    }
+
+    void deliverPresenceLocally(long tenantId) {
+        for (Peer other : peersByTenant.getOrDefault(tenantId, Set.of())) {
             if (other.actor != null && !other.actor.customer()) {
                 send(other, new ServerFrame("sync.required", null, null));
             }
@@ -329,15 +350,25 @@ class ChatWebSocket extends TextWebSocketHandler {
         var chatRow = store.find(actor.tenantId(), conversationId, false).orElse(null);
         if (chatRow == null || chatRow.state() == State.CLOSED || !ChatService.canRead(actor, chatRow)) return;
         if (!actor.customer() && !ChatService.owns(actor, chatRow)) return;
-        var payload = new ServerFrame("typing", null,
-                new TypingEvent(conversationId, actor.customer() ? "CUSTOMER" : "STAFF", active));
-        for (Peer target : peersByTenant.getOrDefault(chatRow.tenantId(), Set.of())) {
+        clusterBus.broadcastTyping(
+                chatRow.tenantId(),
+                conversationId,
+                actor.customer() ? "CUSTOMER" : "STAFF",
+                chatRow.customerId(),
+                active);
+    }
+
+    void deliverTypingLocally(long tenantId, String conversationId, String sender, String customerId, boolean active) {
+        var payload = new ServerFrame("typing", null, new TypingEvent(conversationId, sender, active));
+        boolean fromCustomer = "CUSTOMER".equals(sender);
+        var chatRow = store.find(tenantId, conversationId, false).orElse(null);
+        for (Peer target : peersByTenant.getOrDefault(tenantId, Set.of())) {
             var other = target.actor;
             if (other == null) continue;
-            if (actor.customer()) {
-                if (!other.customer() && ChatService.owns(other, chatRow)) send(target, payload);
+            if (fromCustomer) {
+                if (!other.customer() && chatRow != null && ChatService.owns(other, chatRow)) send(target, payload);
             } else {
-                if (other.customer() && other.id().equals(chatRow.customerId())) send(target, payload);
+                if (other.customer() && other.id().equals(customerId)) send(target, payload);
             }
         }
     }
