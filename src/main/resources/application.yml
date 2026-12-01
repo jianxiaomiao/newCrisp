@@ -17,6 +17,13 @@ spring:
     multipart:
       max-file-size: 5MB
       max-request-size: 6MB
+  data:
+    redis:
+      host: ${NEWCRISP_REDIS_HOST:127.0.0.1}
+      port: ${NEWCRISP_REDIS_PORT:6379}
+      password: ${NEWCRISP_REDIS_PASSWORD:}
+      connect-timeout: 2s
+      timeout: 2s
   flyway:
     clean-disabled: true
     validate-on-migrate: true
@@ -46,6 +53,10 @@ management:
         readiness:
           include: readinessState,db
 newcrisp:
+  cluster:
+    redis:
+      enabled: ${NEWCRISP_CLUSTER_REDIS_ENABLED:false}
+      channel: ${NEWCRISP_CLUSTER_REDIS_CHANNEL:newcrisp:chat:events}
   identity:
     public-origin: ${NEWCRISP_PUBLIC_ORIGIN:http://127.0.0.1:8080}
     platform-key-sha256: ${NEWCRISP_PLATFORM_KEY_SHA256:}
